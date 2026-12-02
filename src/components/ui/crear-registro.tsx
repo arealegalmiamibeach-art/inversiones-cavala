@@ -19,6 +19,7 @@ import { SUSTANCIA_OPCIONES } from "@/app/(dashboard)/entidades/concesiones/opci
 import { MODALIDAD_OPCIONES } from "@/app/(dashboard)/entidades/personal/opciones";
 import { TIPO_PREDIO_OPCIONES } from "@/app/(dashboard)/entidades/predios/opciones";
 import { TIPO_PERSONA_OPCIONES } from "@/app/(dashboard)/entidades/propietarios/opciones";
+import { TIPOS as TIPOS_DOCUMENTO } from "@/app/(dashboard)/documentos/tipos";
 
 type CampoUI =
   | { campo: string; label: string; tipo: "texto"; requerido?: boolean; max?: number; placeholder?: string }
@@ -204,9 +205,24 @@ export const CONFIG_CREAR: Record<string, ConfigUI> = {
     placeholderTitulo: "Nombre del documento…",
     campos: [
       { campo: "nombre", label: "Nombre", tipo: "texto", requerido: true, max: 240 },
+      // `documentos.tipo` es obligatorio en la base. En una vista por tipo
+      // (Minutas, Testimonios…) llega fijo y se oculta; en "Todos los
+      // documentos" hay que elegirlo, si no el alta fallaba con "null value
+      // in column tipo". La página puede pasar los tipos personalizados.
+      { campo: "tipo", label: "Tipo", tipo: "select", requerido: true, opciones: opcionesTipoDocumento(TIPOS_DOCUMENTO) },
     ],
   },
 };
+
+/** Opciones del selector de tipo de documento: vacía al frente (obliga a elegir) y el resto por nombre. */
+export function opcionesTipoDocumento(tipos: Record<string, string>): { value: string; label: string }[] {
+  return [
+    { value: "", label: "Elige un tipo…" },
+    ...Object.entries(tipos)
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, "es-PE")),
+  ];
+}
 
 function crearValoresIniciales(config: ConfigUI): Record<string, string> {
   const valores: Record<string, string> = {};
@@ -515,6 +531,7 @@ export function CrearRegistro({
   className,
   valoresIniciales,
   camposOcultos = [],
+  opcionesCampos,
   trigger,
   onCreado,
   anclarA,
@@ -524,6 +541,8 @@ export function CrearRegistro({
   /** Valores fijados por el contexto, por ejemplo el tipo de la familia abierta. */
   valoresIniciales?: Record<string, string>;
   camposOcultos?: string[];
+  /** Reemplaza las opciones de un campo select (p. ej. tipos de documento incluyendo los creados por un administrador). */
+  opcionesCampos?: Record<string, { value: string; label: string }[]>;
   /** Reemplaza el botón por defecto por un disparador propio (fila de grupo, menú…). */
   trigger?: (abrir: () => void) => React.ReactNode;
   /** Cuando se pasa, no navega a la ficha nueva: se invoca con el id creado (p. ej. para vincularlo) y el formulario se cierra en su lugar. */
@@ -681,7 +700,7 @@ export function CrearRegistro({
                   id={controlId}
                   tabla={config.tabla}
                   campo={c.campo}
-                  opciones={c.opciones}
+                  opciones={opcionesCampos?.[c.campo] ?? c.opciones}
                   value={valores[c.campo] ?? ""}
                   onChange={(valor) => setValores((v) => ({ ...v, [c.campo]: valor }))}
                 />

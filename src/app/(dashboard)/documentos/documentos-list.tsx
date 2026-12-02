@@ -16,7 +16,7 @@ import { DocumentosYRelaciones } from "@/components/ui/documentos-relaciones";
 import { AccionesRegistro, EliminarRegistro } from "@/components/ui/eliminar-registro";
 import { columnasRelacion, columnasRelacionVacias } from "@/components/ui/columnas-relacion";
 import { AttachmentCount, RecordsTable, type RecordColumn } from "@/components/ui/records-table";
-import { BOTON_NUEVO_CLASE, CrearRegistro, NuevoEnGrupo } from "@/components/ui/crear-registro";
+import { BOTON_NUEVO_CLASE, CrearRegistro, NuevoEnGrupo, opcionesTipoDocumento } from "@/components/ui/crear-registro";
 import { ExportMenu } from "@/components/ui/export-menu";
 import { columnasDesdeTabla, descripcionFiltros } from "@/lib/export/tabla";
 import { createClient } from "@/lib/supabase/client";
@@ -329,7 +329,7 @@ export function DocumentosList({
         slotIzquierda={slotBusqueda}
         acciones={(filas) => (
           <div className="flex items-center gap-1.5">
-            <CrearRegistro clave="documentos" className={BOTON_NUEVO_CLASE} valoresIniciales={tipoFijo ? { tipo: tipoFijo } : undefined} />
+            <CrearRegistro clave="documentos" className={BOTON_NUEVO_CLASE} valoresIniciales={tipoFijo ? { tipo: tipoFijo } : undefined} camposOcultos={tipoFijo ? ["tipo"] : []} opcionesCampos={{ tipo: opcionesTipoDocumento(tipos) }} />
             <ExportMenu nombre="documentos" filtros={descripcionFiltros([["Búsqueda", qLocal], ["Tipo", tipoFijo]])} titulo="Documentos — Inversiones Cavala" columnas={columnasDesdeTabla(columns)} filas={filas} />
           </div>
         )} rowKey={(documento) => documento.id} onRowClick={(documento) => setAbierto(documento.id)} storageKey={storageKey}

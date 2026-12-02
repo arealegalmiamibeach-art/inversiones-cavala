@@ -251,6 +251,14 @@ export async function crearRegistro(clave: string, datos: Record<string, unknown
     }
   }
 
+  // `documentos.tipo` es NOT NULL y sin default en producción. La fila
+  // "+ Nuevo" de una tabla agrupada por otra columna no manda tipo: se
+  // guarda como "otro" (la categoría "Otros Documentos" de las fichas) en
+  // vez de reventar con "null value in column tipo".
+  if (clave === "documentos" && !limpiarTexto(datosNormalizados.tipo)) {
+    datosNormalizados.tipo = "otro";
+  }
+
   const construido = construirInsert(def, datosNormalizados, await valoresDeCatalogo(supabase, def));
   if ("error" in construido) return { ok: false, error: construido.error };
 
