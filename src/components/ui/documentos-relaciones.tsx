@@ -1089,12 +1089,13 @@ function CategoriaDesplegable({
               nombre: Object.values(fila.celdas).find((valor) => valor) ?? categoria.titulo,
               href: fila.href ?? `/documentos/${fila.id}`,
             }))}
-            onClose={() => setVincularAbierto(false)}
-            onSelect={async (opcion) => {
+            onClose={(vinculadosAhora) => {
               setVincularAbierto(false);
+              if (vinculadosAhora) onGuardado();
+            }}
+            onVincular={async (opcion) => {
               const resultado = await vincularRelacion(entidadTipo, entidadId, "documento", opcion.id);
-              if (!resultado.ok) { setErrorVincular(resultado.error); return; }
-              onGuardado();
+              return resultado.ok ? null : resultado.error;
             }}
           />
         )}
@@ -1343,6 +1344,12 @@ function AccionesRelacion({
     onVinculado();
   }
 
+  /** Selector en modo varios: vincula sin cerrar ni refrescar; eso pasa una sola vez, al pulsar "Listo". */
+  async function vincularSinCerrar(opcion: { id: string }): Promise<string | null> {
+    const resultado = await vincularRelacion(entidadTipo, entidadId, relacionTipo, opcion.id);
+    return resultado.ok ? null : resultado.error;
+  }
+
   return (
     <div className="space-y-0.5">
       <button type="button" role="menuitem" onClick={() => setSelectorAbierto(true)} className={claseBoton}>
@@ -1383,11 +1390,11 @@ function AccionesRelacion({
             nombre: Object.values(fila.celdas).find((valor) => valor) ?? config.singular,
             href: fila.href ?? `${config.href}/${fila.id}`,
           }))}
-          onClose={() => setSelectorAbierto(false)}
-          onSelect={async (opcion) => {
+          onClose={(vinculadosAhora) => {
             setSelectorAbierto(false);
-            await vincular(opcion.id);
+            if (vinculadosAhora) onVinculado();
           }}
+          onVincular={vincularSinCerrar}
         />
       )}
       {error && (
@@ -1458,6 +1465,12 @@ function AgregarRelacionEntidad({
       return;
     }
     onVinculado();
+  }
+
+  /** Selector en modo varios: vincula sin cerrar ni refrescar; eso pasa una sola vez, al pulsar "Listo". */
+  async function vincularSinCerrar(opcion: { id: string }): Promise<string | null> {
+    const resultado = await vincularRelacion(entidadTipo, entidadId, relacionTipo, opcion.id);
+    return resultado.ok ? null : resultado.error;
   }
 
   function alternarMenu() {
@@ -1550,11 +1563,11 @@ function AgregarRelacionEntidad({
             nombre: Object.values(fila.celdas).find((valor) => valor) ?? config.singular,
             href: fila.href ?? `${config.href}/${fila.id}`,
           }))}
-          onClose={() => setSelectorAbierto(false)}
-          onSelect={async (opcion) => {
+          onClose={(vinculadosAhora) => {
             setSelectorAbierto(false);
-            await vincular(opcion.id);
+            if (vinculadosAhora) onVinculado();
           }}
+          onVincular={vincularSinCerrar}
         />
       )}
       {montado && error && posicion && createPortal(

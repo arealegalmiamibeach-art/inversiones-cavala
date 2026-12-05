@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -1201,6 +1201,7 @@ export function SelectorValorRelacion({
   vinculados,
   onClose,
   onSelect,
+  onVincular,
 }: {
   entidadId: string;
   entidadTipoOrigen?: TipoEntidadPersonalizable;
@@ -1212,14 +1213,49 @@ export function SelectorValorRelacion({
   /** Título de la categoría a mostrar en el diálogo, cuando difiere del genérico "Documentos" (p. ej. "Minutas"). */
   tituloCategoria?: string;
   vinculados: ValorRelacionPersonalizada[];
-  onClose: () => void;
-  onSelect: (valor: ValorRelacionPersonalizada) => void;
+  /** Recibe cuántos registros se vincularon en modo varios (`onVincular`); 0 si sólo se cerró. */
+  onClose: (vinculadosAhora?: number) => void;
+  /** Modo de a uno: el padre recibe el elegido y cierra el diálogo. */
+  onSelect?: (valor: ValorRelacionPersonalizada) => void;
+  /**
+   * Modo varios: cada clic vincula ese registro y el diálogo sigue abierto
+   * (pedido del cliente: al elegir varios predios se cerraba en cada uno y
+   * había que volver a abrir y buscar). Devuelve el mensaje de error o null.
+   */
+  onVincular?: (valor: ValorRelacionPersonalizada) => Promise<string | null>;
 }) {
   const config = ENTIDADES_PERSONALIZABLES[tipoDestino];
   const tituloDialogo = tituloCategoria ?? config.plural;
   const [opciones, setOpciones] = useState<Array<ValorRelacionPersonalizada & { detalle: string }> | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [error, setError] = useState("");
+  const multiple = Boolean(onVincular);
+  const [agregados, setAgregados] = useState<string[]>([]);
+  const [enCurso, setEnCurso] = useState<Set<string>>(() => new Set());
+  const ocupado = enCurso.size > 0;
+  // No cerrar con un vínculo a medio guardar: el padre refresca la ficha al
+  // cerrar y se perdería el último.
+  const cerrar = useCallback(() => {
+    if (!ocupado) onClose(agregados.length);
+  }, [agregados.length, ocupado, onClose]);
+
+  async function elegir(opcion: ValorRelacionPersonalizada) {
+    if (!onVincular) {
+      onSelect?.(opcion);
+      return;
+    }
+    if (enCurso.has(opcion.id)) return;
+    setError("");
+    setEnCurso((actual) => new Set(actual).add(opcion.id));
+    const fallo = await onVincular(opcion);
+    setEnCurso((actual) => {
+      const siguiente = new Set(actual);
+      siguiente.delete(opcion.id);
+      return siguiente;
+    });
+    if (fallo) setError(fallo);
+    else setAgregados((actual) => [...actual, opcion.id]);
+  }
   // El filtro llega como objeto literal: su identidad cambia en cada render
   // del padre, así que la consulta depende de su contenido, no del objeto.
   const claveFiltro = JSON.stringify(filtro ?? null);
@@ -1263,14 +1299,14 @@ export function SelectorValorRelacion({
   }, [config, tipoDestino, tipoDocumento, claveFiltro]);
 
   useEffect(() => {
-    function cerrar(evento: KeyboardEvent) {
-      if (evento.key === "Escape") onClose();
+    function alEscape(evento: KeyboardEvent) {
+      if (evento.key === "Escape") cerrar();
     }
-    document.addEventListener("keydown", cerrar);
-    return () => document.removeEventListener("keydown", cerrar);
-  }, [onClose]);
+    document.addEventListener("keydown", alEscape);
+    return () => document.removeEventListener("keydown", alEscape);
+  }, [cerrar]);
 
-  const idsVinculados = useMemo(() => new Set(vinculados.map((item) => item.id)), [vinculados]);
+  const idsVinculados = useMemo(() => new Set([...vinculados.map((item) => item.id), ...agregados]), [agregados, vinculados]);
   const visibles = useMemo(() => {
     const texto = busqueda.trim().toLocaleLowerCase("es-PE");
     return (opciones ?? []).filter((opcion) =>
@@ -1282,12 +1318,12 @@ export function SelectorValorRelacion({
 
   return createPortal(
     <div data-entity-sheet-portal className="fixed inset-0 z-[125] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={`Relacionar con ${tituloDialogo}`}>
-      <button type="button" className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} aria-label="Cerrar" />
+      <button type="button" className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={cerrar} aria-label="Cerrar" />
       <div className="relative z-10 flex max-h-[min(650px,86vh)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/[0.13] bg-[#11131d]/[0.99] shadow-[0_30px_100px_rgba(0,0,0,.72)]">
         <div className="flex items-center gap-3 border-b border-white/[0.08] px-4 py-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500/12 text-brand-300"><Link2 className="h-4 w-4" /></div>
-          <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-white">Relacionar con {tituloDialogo}</p><p className="text-[10px] text-white/45">Selecciona un registro existente</p></div>
-          <button type="button" onClick={onClose} className="flex h-8 w-8 items-center justify-center rounded-lg text-white/50 hover:bg-white/[0.07] hover:text-white"><X className="h-4 w-4" /></button>
+          <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-white">Relacionar con {tituloDialogo}</p><p className="text-[10px] text-white/45">{multiple ? "Elige uno o varios; la ventana sigue abierta" : "Selecciona un registro existente"}</p></div>
+          <button type="button" onClick={cerrar} disabled={ocupado} className="flex h-8 w-8 items-center justify-center rounded-lg text-white/50 hover:bg-white/[0.07] hover:text-white"><X className="h-4 w-4" /></button>
         </div>
         <div className="border-b border-white/[0.07] p-3">
           <label className="flex items-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.035] px-3 focus-within:border-brand-400/35">
@@ -1300,15 +1336,31 @@ export function SelectorValorRelacion({
             <div className="flex h-36 items-center justify-center gap-2 text-xs text-white/45"><Loader2 className="h-4 w-4 animate-spin" /> Cargando…</div>
           ) : visibles.length === 0 ? (
             <div className="flex h-36 items-center justify-center px-6 text-center text-xs text-white/45">{busqueda ? "No hay coincidencias." : "No quedan registros por vincular."}</div>
-          ) : visibles.map((opcion) => (
-            <button key={opcion.id} type="button" onClick={() => onSelect(opcion)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-white/[0.06]">
-              <Link2 className="h-4 w-4 shrink-0 text-brand-300/70" />
-              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-white/90">{opcion.nombre}</span>{opcion.detalle && <span className="block truncate text-[10px] text-white/40">{opcion.detalle}</span>}</span>
-              <Plus className="h-4 w-4 text-white/35" />
-            </button>
-          ))}
+          ) : visibles.map((opcion) => {
+            const guardandoEste = enCurso.has(opcion.id);
+            return (
+              <button key={opcion.id} type="button" onClick={() => void elegir(opcion)} disabled={guardandoEste} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-white/[0.06] disabled:opacity-60">
+                <Link2 className="h-4 w-4 shrink-0 text-brand-300/70" />
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-white/90">{opcion.nombre}</span>{opcion.detalle && <span className="block truncate text-[10px] text-white/40">{opcion.detalle}</span>}</span>
+                {guardandoEste ? <Loader2 className="h-4 w-4 animate-spin text-brand-300" /> : <Plus className="h-4 w-4 text-white/35" />}
+              </button>
+            );
+          })}
         </div>
         {error && <p className="border-t border-red-400/15 bg-red-500/[0.08] px-4 py-2.5 text-[11px] text-red-200">{error}</p>}
+        {multiple && (
+          <div className="flex items-center justify-between gap-3 border-t border-white/[0.08] px-4 py-2.5">
+            <span className="flex items-center gap-1.5 text-[11px] text-white/55">
+              {ocupado && <Loader2 className="h-3 w-3 animate-spin" />}
+              {agregados.length === 0
+                ? "Haz clic en los que quieras vincular"
+                : `${agregados.length} vinculado${agregados.length === 1 ? "" : "s"}`}
+            </span>
+            <button type="button" onClick={cerrar} disabled={ocupado} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-500/20 px-3 text-xs font-semibold text-brand-100 hover:bg-brand-500/30 disabled:opacity-50">
+              <Check className="h-3.5 w-3.5" /> Listo
+            </button>
+          </div>
+        )}
       </div>
     </div>,
     document.body
