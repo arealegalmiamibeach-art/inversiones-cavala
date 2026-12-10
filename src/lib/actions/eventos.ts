@@ -11,6 +11,7 @@ import {
   type EstadoDiligencia,
 } from "@/lib/procesos/eventos";
 import { mandarAPapelera } from "@/lib/papelera-server";
+import { enlaceExterno } from "@/lib/calendario";
 import { esFechaISOValida, esHoraISOValida } from "@/lib/utils";
 
 /**
@@ -40,7 +41,19 @@ type EntradaEvento = {
   responsable_id?: string | null;
   dias_aviso?: number | null;
   notificar?: boolean;
+  /** Link de la reunión (Meet/Zoom). Se guarda en `extra.URL`, donde ya lo leía el calendario. */
+  enlace?: string | null;
 };
+
+/**
+ * Link de la reunión: vacío → null; "meet.google.com/abc" se completa con
+ * https. Cualquier otra cosa (texto suelto, `javascript:`) se rechaza.
+ */
+function leerEnlace(valor: unknown): { ok: true; enlace: string | null } | { ok: false } {
+  if (typeof valor !== "string" || !valor.trim()) return { ok: true, enlace: null };
+  const enlace = enlaceExterno(valor);
+  return enlace && enlace.length <= 2000 ? { ok: true, enlace } : { ok: false };
+}
 
 /** Anticipación del aviso: fuera de rango se recorta en vez de fallar el alta. */
 function diasAviso(valor: unknown): number {
@@ -67,6 +80,9 @@ export async function crearEvento(entrada: EntradaEvento): Promise<ResultadoEven
   const tipo = limpiar(entrada.tipo_diligencia, 120);
   const titulo = limpiar(entrada.titulo, 240) ?? tipo ?? "Diligencia";
 
+  const enlace = leerEnlace(entrada.enlace);
+  if (!enlace.ok) return { ok: false, error: "El link de la reunión no es válido" };
+
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
@@ -90,7 +106,7 @@ export async function crearEvento(entrada: EntradaEvento): Promise<ResultadoEven
       estado: "PENDIENTE",
       notificar: entrada.notificar ?? true,
       notion_origen: "MANUAL",
-      extra: { origen: "app" },
+      extra: enlace.enlace ? { origen: "app", URL: enlace.enlace } : { origen: "app" },
     })
     .select("id")
     .single();
@@ -127,6 +143,7 @@ type EdicionEvento = {
   responsable_id?: string | null;
   dias_aviso?: number | null;
   notificar?: boolean;
+  enlace?: string | null;
   procesoId?: string | null;
 };
 
@@ -141,7 +158,7 @@ export async function editarEvento(id: string, cambios: EdicionEvento): Promise<
 
   const { data: actual } = await supabase
     .from("eventos")
-    .select("inicia_en, titulo, tipo_diligencia")
+    .select("inicia_en, titulo, tipo_diligencia, extra")
     .eq("id", id)
     .maybeSingle();
   if (!actual) return { ok: false, error: "No se encontró la diligencia" };
@@ -154,6 +171,22 @@ export async function editarEvento(id: string, cambios: EdicionEvento): Promise<
   if ("responsable" in cambios) parche.responsable = limpiar(cambios.responsable, 120);
   if ("dias_aviso" in cambios) parche.dias_aviso = diasAviso(cambios.dias_aviso);
   if ("notificar" in cambios && typeof cambios.notificar === "boolean") parche.notificar = cambios.notificar;
+
+  if ("enlace" in cambios) {
+    const enlace = leerEnlace(cambios.enlace);
+    if (!enlace.ok) return { ok: false, error: "El link de la reunión no es válido" };
+    // `extra` guarda también lo importado de Notion (Info, etc.): sólo se toca la clave URL.
+    const extra: Record<string, unknown> =
+      actual.extra && typeof actual.extra === "object" && !Array.isArray(actual.extra)
+        ? { ...(actual.extra as Record<string, unknown>) }
+        : {};
+    const previo = typeof extra.URL === "string" ? extra.URL : null;
+    if (enlace.enlace !== previo) {
+      if (enlace.enlace) extra.URL = enlace.enlace;
+      else delete extra.URL;
+      parche.extra = extra;
+    }
+  }
 
   if ("responsable_id" in cambios) {
     if (cambios.responsable_id != null && !esUuid(cambios.responsable_id)) {

@@ -32,6 +32,7 @@ export type BorradorDiligencia = {
   responsable_id: string;
   dias_aviso: number;
   notificar: boolean;
+  enlace: string;
 };
 
 export function borradorDesdeEvento(evento: EventoProceso): BorradorDiligencia {
@@ -44,6 +45,7 @@ export function borradorDesdeEvento(evento: EventoProceso): BorradorDiligencia {
     responsable_id: evento.responsable_id ?? "",
     dias_aviso: evento.dias_aviso,
     notificar: evento.notificar,
+    enlace: evento.enlace ?? "",
   };
 }
 
@@ -55,6 +57,7 @@ const BORRADOR_VACIO: BorradorDiligencia = {
   responsable_id: "",
   dias_aviso: 10,
   notificar: true,
+  enlace: "",
 };
 
 /** Cierres posibles desde la fila, en el orden en que se usan de verdad. */
@@ -130,6 +133,7 @@ export function DiligenciasPanel({
         responsable_id: borrador.responsable_id || null,
         dias_aviso: borrador.dias_aviso,
         notificar: borrador.notificar,
+        enlace: borrador.enlace,
       });
       if (!res.ok) { setError(res.error); return; }
       setCreando(false);
@@ -149,6 +153,7 @@ export function DiligenciasPanel({
         responsable_id: borrador.responsable_id || null,
         dias_aviso: borrador.dias_aviso,
         notificar: borrador.notificar,
+        enlace: borrador.enlace,
       });
       if (!res.ok) { setError(res.error); return; }
       setEditandoId(null);
@@ -449,6 +454,24 @@ export function CierreDiligencia({
 
 // ── Formulario reutilizable (alta y edición) ────────────────────────────────
 
+/** Link de Meet/Zoom: antes no había dónde ponerlo y terminaba pegado en la descripción. */
+export function CampoEnlaceReunion({ valor, onChange }: { valor: string; onChange: (v: string) => void }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-[10px] font-medium text-white/60">Link de la reunión (Meet / Zoom)</span>
+      <input
+        type="text"
+        inputMode="url"
+        value={valor}
+        maxLength={2000}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="https://meet.google.com/…"
+        className="view-control h-8"
+      />
+    </label>
+  );
+}
+
 export function FormularioDiligencia({
   inicial,
   responsables,
@@ -513,6 +536,8 @@ export function FormularioDiligencia({
           className="view-control h-8"
         />
       </label>
+
+      <CampoEnlaceReunion valor={b.enlace} onChange={(v) => set("enlace", v)} />
 
       <div className="grid grid-cols-2 gap-2">
         <label className="block">

@@ -446,6 +446,7 @@ export function normalizarEventos(
           ["Materia", materiaLabel],
           ["Juzgado", proceso?.juzgado],
           ...(proceso?.partes ?? []).map((parte): [string, string] => [parte.label, parte.valor]),
+          ["Abogado", proceso?.abogado],
           ["Responsable", r.responsable],
           ["Estado", r.estado ? ESTADOS_DILIGENCIA[normalizarEstado(r.estado)] : null],
           ["Resultado", r.resultado],
@@ -461,6 +462,8 @@ function diligenciaCalendario(r: EventoRow & { inicia_en: string }, procesoId: s
   const evento = aEventoProceso({
     ...r,
     notificar: r.notificar ?? null,
+    // El formulario de edición parte de este valor: sin él, guardar borraba el link.
+    enlace: textoDeExtra(r.extra, "URL"),
   });
   return evento ? { ...evento, procesoId } : undefined;
 }

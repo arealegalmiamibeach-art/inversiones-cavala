@@ -15,6 +15,7 @@ import {
   CLASES_ESTADO,
   CierreDiligencia,
   FormularioDiligencia,
+  CampoEnlaceReunion,
   borradorDesdeEvento,
   type BorradorDiligencia,
   type ResponsableOpcion,
@@ -498,6 +499,7 @@ function ModalNuevaDiligencia({
     procesoId: "",
     responsable_id: "",
     dias_aviso: 10,
+    enlace: "",
   });
 
   useEffect(() => {
@@ -521,6 +523,7 @@ function ModalNuevaDiligencia({
         responsable_id: campos.responsable_id || null,
         dias_aviso: campos.dias_aviso,
         notificar: true,
+        enlace: campos.enlace,
       });
       if (!res.ok) { setError(res.error); return; }
       onCerrar();
@@ -585,6 +588,8 @@ function ModalNuevaDiligencia({
             className="view-control h-8"
           />
         </label>
+
+        <CampoEnlaceReunion valor={campos.enlace} onChange={(v) => setCampos((c) => ({ ...c, enlace: v }))} />
 
         <label className="block">
           <span className="mb-1 block text-[10px] font-medium text-white/60">Expediente</span>
@@ -708,6 +713,7 @@ function ModalDiligencia({
       responsable_id: b.responsable_id || null,
       dias_aviso: b.dias_aviso,
       notificar: b.notificar,
+      enlace: b.enlace,
     }));
   }
 

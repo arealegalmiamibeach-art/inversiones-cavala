@@ -56,6 +56,8 @@ export type EventoProceso = {
   notificar: boolean;
   /** Días de anticipación con los que esta diligencia entra en los avisos. */
   dias_aviso: number;
+  /** Link de la reunión virtual (Meet/Zoom), si se registró. */
+  enlace: string | null;
   dias: number;
   nivel: NivelUrgencia;
   /** Pasó de fecha y nadie la cerró: sigue en rojo hasta que alguien decida. */
@@ -103,11 +105,13 @@ type EventoRow = {
   resultado?: string | null;
   notificar: boolean | null;
   dias_aviso?: number | null;
+  /** Link de la reunión (Meet/Zoom), leído de `extra->>URL`. */
+  enlace?: string | null;
 };
 
 /** Columnas que necesita `aEventoProceso`, para no repetirlas en cada consulta. */
 export const COLUMNAS_EVENTO =
-  "id, titulo, inicia_en, tipo_diligencia, responsable, responsable_id, estado, resultado, notificar, dias_aviso";
+  "id, titulo, inicia_en, tipo_diligencia, responsable, responsable_id, estado, resultado, notificar, dias_aviso, enlace:extra->>URL";
 
 /** La fecha registrada tiene prioridad sobre fechas antiguas en la descripción. */
 export function proximaDiligenciaRegistrada(proceso: { diligencia?: string | null; descripcion?: string | null }, eventos: EventoProceso[], hoy?: string): (NonNullable<ReturnType<typeof proximaDiligencia>> & { eventoId?: string }) | null {
@@ -154,6 +158,7 @@ export function aEventoProceso(row: EventoRow, hoy?: string): EventoProceso | nu
     resultado: row.resultado ?? null,
     notificar: row.notificar ?? true,
     dias_aviso: row.dias_aviso ?? 10,
+    enlace: row.enlace?.trim() || null,
     dias,
     nivel: nivelUrgencia(dias),
     vencidaSinCerrar: dias < 0 && estado === "PENDIENTE",
@@ -200,6 +205,8 @@ export type ProcesoDeEvento = {
   /** Sólo con `{ detalle: true }`: de qué trata el expediente ("Lavado de activos"…). */
   asunto?: string | null;
   juzgado?: string | null;
+  /** Sólo con `{ detalle: true }`: abogado a cargo del expediente. */
+  abogado?: string | null;
   /** Sólo con `{ detalle: true }`: partes con dato (Demandante, Imputado…) y los propietarios vinculados. */
   partes?: { label: string; valor: string }[];
 };
@@ -245,14 +252,14 @@ export async function cargarProcesosDeEventos(
   const [{ data: procesos }, propietariosPorProceso] = await Promise.all([
     fetchAllRowsIn(procesoIds, (lote, desde, hasta) => supabase
       .from("procesos")
-      .select(opciones.detalle ? "id, expediente, materia, asunto, juzgado, extra" : "id, expediente, materia")
+      .select(opciones.detalle ? "id, expediente, materia, asunto, juzgado, abogado, extra" : "id, expediente, materia")
       .in("id", lote)
       .order("id")
       .range(desde, hasta)),
     opciones.detalle ? cargarPropietariosDeProcesos(supabase, procesoIds) : new Map<string, string[]>(),
   ]);
 
-  type ProcesoFila = { id: string; expediente: string | null; materia: string | null; asunto?: string | null; juzgado?: string | null; extra?: unknown };
+  type ProcesoFila = { id: string; expediente: string | null; materia: string | null; asunto?: string | null; juzgado?: string | null; abogado?: string | null; extra?: unknown };
   const porId = new Map(((procesos ?? []) as unknown as ProcesoFila[]).map((p): [string, ProcesoDeEvento] => {
     if (!opciones.detalle) return [p.id, { id: p.id, expediente: p.expediente, materia: p.materia }];
     const partes = partesDeProceso(p.materia, p.extra)
@@ -266,6 +273,7 @@ export async function cargarProcesosDeEventos(
       materia: p.materia,
       asunto: p.asunto?.trim() || null,
       juzgado: p.juzgado?.trim() || null,
+      abogado: p.abogado?.trim() || null,
       partes,
     }];
   }));
