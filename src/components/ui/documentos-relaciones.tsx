@@ -925,6 +925,9 @@ function CategoriaDesplegable({
   const [vincularAbierto, setVincularAbierto] = useState(false);
   const [errorVincular, setErrorVincular] = useState<string | null>(null);
   const [revisionArchivos, setRevisionArchivos] = useState(0);
+  const subidas = useSubidas();
+  const [soltando, setSoltando] = useState(false);
+  const profundidadSoltar = useRef(0);
   const entityFileRef = useRef<EntityFileBlocksHandle>(null);
   // Conteo en vivo de la categoría "Archivos": arranca con el del servidor y
   // se corrige solo al subir/borrar desde el bloque embebido.
@@ -991,8 +994,65 @@ function CategoriaDesplegable({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- idsConArchivosClave resume idsConArchivos
   }, [abierto, idsConArchivosClave, revisionArchivos]);
 
+  // Soltar archivos del sistema sobre una sección de documentos hace lo mismo
+  // que "+" → "Documento nuevo": crea un documento de este tipo (nombrado como
+  // el primer archivo) y le sube todos los archivos soltados. Antes la sección
+  // no era zona de soltar y el arrastre no hacía nada.
+  const admiteSoltar = puedeAgregar && Boolean(categoria.tipoDocumento);
+  const traeArchivos = (evento: React.DragEvent) => Array.from(evento.dataTransfer?.types ?? []).includes("Files");
+
+  async function soltarArchivos(archivos: File[]) {
+    if (archivos.length === 0 || !categoria.tipoDocumento) return;
+    setErrorVincular(null);
+    const nombre = archivos[0].name.replace(/\.[^./]+$/, "").trim().slice(0, 240) || categoria.titulo;
+    const resultado = await crearDocumentoEnCategoria({ entidadTipo, entidadId, tipoDocumento: categoria.tipoDocumento, nombre, fecha: null });
+    if (!resultado.ok) { setErrorVincular(resultado.error); return; }
+    setAbierto(true);
+    onGuardado();
+    subidas.subir(archivos, {
+      entidadTipo: "documento",
+      entidadId: resultado.documentoId,
+      onSubido: () => {
+        setRevisionArchivos((revision) => revision + 1);
+        onGuardado();
+      },
+    });
+  }
+
+  const propsSoltar = admiteSoltar ? {
+    onDragEnter: (evento: React.DragEvent) => {
+      if (!traeArchivos(evento)) return;
+      profundidadSoltar.current += 1;
+      setSoltando(true);
+    },
+    onDragOver: (evento: React.DragEvent) => {
+      if (!traeArchivos(evento)) return;
+      evento.preventDefault();
+      evento.dataTransfer.dropEffect = "copy";
+    },
+    onDragLeave: (evento: React.DragEvent) => {
+      if (!traeArchivos(evento)) return;
+      profundidadSoltar.current = Math.max(0, profundidadSoltar.current - 1);
+      if (profundidadSoltar.current === 0) setSoltando(false);
+    },
+    onDrop: (evento: React.DragEvent) => {
+      profundidadSoltar.current = 0;
+      setSoltando(false);
+      // Una zona interior (p. ej. los archivos de una fila) ya lo atendió.
+      if (!traeArchivos(evento) || evento.isDefaultPrevented()) return;
+      evento.preventDefault();
+      void soltarArchivos(Array.from(evento.dataTransfer.files));
+    },
+  } : {};
+
   return (
-    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-black/10">
+    <div
+      {...propsSoltar}
+      className={cn(
+        "overflow-hidden rounded-xl border bg-black/10 transition-colors",
+        soltando ? "border-brand-400/60 bg-brand-500/[0.06]" : "border-white/[0.08]"
+      )}
+    >
       <div className="group/categoria flex w-full items-center gap-1 px-3 py-2.5">
         <span
           {...asa}
