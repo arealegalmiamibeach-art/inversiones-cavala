@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { nivelAcceso, seccionRuta, type Permisos, type Rol } from "@/lib/auth/roles";
 import { HEADER_SESION, codificarSesion, type SesionHeader } from "@/lib/auth/sesion-header";
 import { destinoSeguro } from "@/lib/auth/destino";
+import { debeCambiarContrasena } from "@/lib/auth/marca-contrasena";
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
@@ -59,6 +60,20 @@ export async function updateSession(request: NextRequest) {
     const [ruta, consulta = ""] = destinoSeguro(request.nextUrl.searchParams.get("next")).split("?");
     url.pathname = ruta;
     url.search = consulta ? `?${consulta}` : "";
+    const response = NextResponse.redirect(url);
+    for (const cookie of supabaseResponse.cookies.getAll()) response.cookies.set(cookie);
+    return response;
+  }
+
+  // Contraseña temporal puesta por un administrador: hasta que elija la suya
+  // sólo puede estar en /update-password (las API responden 403).
+  if (user && debeCambiarContrasena(user) && !isPublicAuthRoute) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Debes cambiar tu contraseña temporal" }, { status: 403 });
+    }
+    const url = request.nextUrl.clone();
+    url.pathname = "/update-password";
+    url.search = "";
     const response = NextResponse.redirect(url);
     for (const cookie of supabaseResponse.cookies.getAll()) response.cookies.set(cookie);
     return response;

@@ -8,6 +8,7 @@ import { enviarCorreo } from "@/lib/email/enviar";
 import { emailInvitacion } from "@/lib/email/plantillas";
 import { construirEnlaceConfirmacion } from "@/lib/auth/enlace-confirmacion";
 import { esUuid } from "@/lib/contratos/adendas";
+import { MARCA_CAMBIO_CONTRASENA } from "@/lib/auth/marca-contrasena";
 import { normalizarPermisos, puedeAdministrarSeccion, SECCIONES, type Permisos, type Rol } from "@/lib/auth/roles";
 
 type Resultado = { ok: boolean; error?: string; advertencia?: string };
@@ -337,6 +338,112 @@ export async function invitarUsuario(correo: string, rol: Rol, nombre?: string):
       advertencia: `Usuario creado, pero el correo no se pudo enviar (${envio.motivo ?? "proveedor no configurado"}). Revisa la configuración de correo y usa "Re-enviar invitación".`,
     };
   }
+  return { ok: true };
+}
+
+/**
+ * Contraseña puesta por un administrador: entre 8 y 72 caracteres (72 es el
+ * tope de bcrypt en Supabase Auth; más allá se trunca en silencio).
+ */
+function contrasenaValida(contrasena: unknown): contrasena is string {
+  return typeof contrasena === "string" && contrasena.length >= 8 && contrasena.length <= 72;
+}
+
+/**
+ * Alta sin correo: el administrador define una contraseña temporal y se la
+ * pasa a la persona por otro medio. La cuenta nace confirmada y marcada con
+ * `debe_cambiar_contrasena`, así que el middleware la lleva a
+ * `/update-password` en su primer ingreso hasta que elija una propia.
+ */
+export async function crearUsuarioConContrasena(correo: string, rol: Rol, nombre: string | undefined, contrasena: string): Promise<Resultado> {
+  const denied = await verificarAdmin();
+  if (denied) return denied;
+  const correoLimpio = correoNormalizado(correo);
+  if (!correoLimpio) return { ok: false, error: "Correo inválido" };
+  if (!rolValido(rol)) return { ok: false, error: "Rol inválido" };
+  if (!contrasenaValida(contrasena)) return { ok: false, error: "La contraseña debe tener entre 8 y 72 caracteres" };
+  const nombreLimpio = nombreNormalizado(nombre);
+  if (nombreLimpio && nombreLimpio.length > 120) return { ok: false, error: "El nombre no puede pasar de 120 caracteres" };
+
+  let admin;
+  try {
+    admin = createAdminClient();
+  } catch {
+    return { ok: false, error: "Configuración de servicio incompleta (SUPABASE_SERVICE_ROLE_KEY)" };
+  }
+
+  const { data: existente } = await admin.from("perfiles").select("id").eq("correo", correoLimpio).maybeSingle();
+  if (existente) return { ok: false, error: "Ese correo ya tiene cuenta" };
+
+  const { data, error } = await admin.auth.admin.createUser({
+    email: correoLimpio,
+    password: contrasena,
+    email_confirm: true,
+    user_metadata: { rol, nombre: nombreLimpio },
+    app_metadata: { [MARCA_CAMBIO_CONTRASENA]: true },
+  });
+  if (error) {
+    if (/already|registered|exists/i.test(error.message)) return { ok: false, error: "Ese correo ya existe en el sistema de acceso" };
+    if (/password/i.test(error.message)) return { ok: false, error: "La contraseña no cumple la política de seguridad. Prueba con una más larga o generada." };
+    return { ok: false, error: error.message };
+  }
+  if (!data.user) return { ok: false, error: "No se pudo crear el usuario" };
+
+  const { error: perfilError } = await admin.from("perfiles").upsert({
+    id: data.user.id,
+    correo: correoLimpio,
+    nombre: nombreLimpio,
+    rol,
+    activo: true,
+    notificaciones_email: true,
+    correo_categorias: { vencimiento: true, diligencia: true, actualizacion: true, informativo: true },
+  });
+  if (perfilError) {
+    const { error: rollbackError } = await admin.auth.admin.deleteUser(data.user.id);
+    return {
+      ok: false,
+      error: rollbackError
+        ? "Se creó la cuenta, pero falló su perfil. Elimínala desde Supabase antes de reintentar."
+        : "No se pudo crear el perfil del usuario. La cuenta parcial fue revertida.",
+    };
+  }
+
+  revalidatePath("/configuracion/usuarios");
+  return { ok: true };
+}
+
+/**
+ * Reemplaza la contraseña de otra persona por una temporal (p. ej. la olvidó
+ * y el correo no está disponible). Queda obligada a cambiarla al entrar. Si
+ * la invitación seguía pendiente, la cuenta pasa a confirmada.
+ */
+export async function asignarContrasenaTemporal(userId: string, contrasena: string): Promise<Resultado> {
+  const denied = await verificarAdmin();
+  if (denied) return denied;
+  if (!esUuid(userId)) return { ok: false, error: "Usuario inválido" };
+  if (!contrasenaValida(contrasena)) return { ok: false, error: "La contraseña debe tener entre 8 y 72 caracteres" };
+  if (await getUsuarioActualId() === userId) {
+    return { ok: false, error: "Para tu propia cuenta cambia la contraseña desde Mi perfil" };
+  }
+
+  let admin;
+  try {
+    admin = createAdminClient();
+  } catch {
+    return { ok: false, error: "Configuración de servicio incompleta (SUPABASE_SERVICE_ROLE_KEY)" };
+  }
+
+  const { error } = await admin.auth.admin.updateUserById(userId, {
+    password: contrasena,
+    email_confirm: true,
+    app_metadata: { [MARCA_CAMBIO_CONTRASENA]: true },
+  });
+  if (error) {
+    if (/password/i.test(error.message)) return { ok: false, error: "La contraseña no cumple la política de seguridad. Prueba con una más larga o generada." };
+    return { ok: false, error: error.message };
+  }
+
+  revalidatePath("/configuracion/usuarios");
   return { ok: true };
 }
 

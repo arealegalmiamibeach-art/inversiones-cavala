@@ -23,18 +23,24 @@ import {
   Send,
   Crown,
   BellRing,
+  KeyRound,
+  Copy,
+  Wand2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ROL_LABEL, type Rol } from "@/lib/auth/roles";
 import { alcanceCorreo } from "@/lib/alertas/alcance-correo";
 import { AlcanceCorreoUsuario } from "./alcance-correo-usuario";
 import { PermisosEditor } from "./permisos-editor";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   cambiarRol,
   toggleActivo,
   toggleNotificacionesEmail,
   actualizarCategoriasCorreo,
   invitarUsuario,
+  crearUsuarioConContrasena,
+  asignarContrasenaTemporal,
   listarUsuarios,
   enviarResetContrasena,
   editarNombreUsuario,
@@ -108,6 +114,13 @@ const ROL_META: Record<Rol, {
 };
 
 type Usuario = Awaited<ReturnType<typeof listarUsuarios>>[number];
+
+/** Contraseña temporal legible: sin 0/O, 1/l/I para dictarla sin errores. */
+function generarContrasena(largo = 12): string {
+  const alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+  const valores = crypto.getRandomValues(new Uint32Array(largo));
+  return Array.from(valores, (v) => alfabeto[v % alfabeto.length]).join("");
+}
 type EstadoUsuario = "activo" | "pendiente" | "inactivo";
 
 function estadoUsuario(usuario: Usuario): EstadoUsuario {
@@ -121,6 +134,12 @@ export function UsuariosPanel({ usuariosInicial }: { usuariosInicial: Usuario[] 
   const [correoNuevo, setCorreoNuevo] = useState("");
   const [nombreNuevo, setNombreNuevo] = useState("");
   const [rolNuevo, setRolNuevo] = useState<Rol>("soporte_documentario");
+  const [modoAlta, setModoAlta] = useState<"contrasena" | "invitacion">("contrasena");
+  const [contrasenaNueva, setContrasenaNueva] = useState("");
+  // Contraseña recién creada/asignada, visible hasta cerrarla para poder
+  // copiarla y pasársela a la persona (no se vuelve a mostrar).
+  const [credencial, setCredencial] = useState<{ correo: string; contrasena: string } | null>(null);
+  const [copiado, setCopiado] = useState(false);
   const [pending, startTransition] = useTransition();
   const [mensaje, setMensaje] = useState<{ tipo: "ok" | "error" | "advertencia"; texto: string } | null>(null);
   const [expandido, setExpandido] = useState<string | null>(null);
@@ -185,6 +204,57 @@ export function UsuariosPanel({ usuariosInicial }: { usuariosInicial: Usuario[] 
 
   function refrescar() {
     ejecutar(cargarUsuarios);
+  }
+
+  async function copiar(texto: string) {
+    try {
+      await navigator.clipboard.writeText(texto);
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 2000);
+    } catch {
+      setMensaje({ tipo: "advertencia", texto: "No se pudo copiar automáticamente; selecciona la contraseña y cópiala a mano." });
+    }
+  }
+
+  function handleCrearConContrasena() {
+    const correo = correoNuevo.trim();
+    if (!correo || contrasenaNueva.length < 8) return;
+    const contrasena = contrasenaNueva;
+    ejecutar(async () => {
+      const res = await crearUsuarioConContrasena(correo, rolNuevo, nombreNuevo.trim() || undefined, contrasena);
+      if (res.ok) {
+        setCredencial({ correo, contrasena });
+        setCopiado(false);
+        setMensaje({ tipo: "ok", texto: `Usuario ${correo} creado` });
+        setCorreoNuevo("");
+        setNombreNuevo("");
+        setContrasenaNueva("");
+        setInvitando(false);
+        await cargarUsuarios();
+      } else {
+        setMensaje({ tipo: "error", texto: res.error ?? "Error al crear el usuario" });
+      }
+    });
+  }
+
+  function handleAsignarContrasena(usuario: Usuario) {
+    const contrasena = generarContrasena();
+    ejecutar(async () => {
+      const res = await asignarContrasenaTemporal(usuario.id, contrasena);
+      if (res.ok) {
+        setCredencial({ correo: usuario.correo ?? usuario.nombre ?? "usuario", contrasena });
+        setCopiado(false);
+        setMensaje({ tipo: "ok", texto: "Contraseña temporal asignada" });
+        await cargarUsuarios();
+      } else {
+        setMensaje({ tipo: "error", texto: res.error ?? "No se pudo asignar la contraseña" });
+      }
+    });
+  }
+
+  function handleAlta() {
+    if (modoAlta === "contrasena") handleCrearConContrasena();
+    else handleInvitar();
   }
 
   function handleInvitar() {
@@ -329,6 +399,39 @@ export function UsuariosPanel({ usuariosInicial }: { usuariosInicial: Usuario[] 
       </div>
 
       {/* Mensaje flash */}
+      {credencial && (
+        <div role="status" className="records-card flex flex-col gap-3 border-emerald-400/20 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+            <div className="text-xs leading-5 text-white/70">
+              <p>
+                Contraseña temporal de <span className="font-semibold text-white">{credencial.correo}</span>:{" "}
+                <code className="select-all rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[13px] text-white">{credencial.contrasena}</code>
+              </p>
+              <p className="text-white/40">Cópiala ahora: no se vuelve a mostrar. Deberá cambiarla al iniciar sesión.</p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void copiar(`Usuario: ${credencial.correo}\nContraseña temporal: ${credencial.contrasena}`)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 text-[11px] font-medium text-white/80 hover:bg-white/[0.1]"
+            >
+              {copiado ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiado ? "Copiado" : "Copiar datos"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCredencial(null)}
+              aria-label="Cerrar aviso de contraseña"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-white/40 hover:bg-white/[0.07] hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {mensaje && (
         <div
           role={mensaje.tipo === "error" ? "alert" : "status"}
@@ -357,7 +460,7 @@ export function UsuariosPanel({ usuariosInicial }: { usuariosInicial: Usuario[] 
             </button>
           ))}
         </div>
-        {vista === "equipo" && <button type="button" onClick={() => setInvitando(!invitando)} className="glass-btn-primary mb-2 !text-xs"><UserPlus className="h-3.5 w-3.5" />Invitar usuario</button>}
+        {vista === "equipo" && <button type="button" onClick={() => setInvitando(!invitando)} className="glass-btn-primary mb-2 !text-xs"><UserPlus className="h-3.5 w-3.5" />Nuevo usuario</button>}
       </div>
       {vista === "permisos" && <PermisosEditor usuarios={usuarios} seleccionado={usuarioPermisos} onDirty={setPermisosDirty}
         onSeleccionar={(id) => {
@@ -376,7 +479,7 @@ export function UsuariosPanel({ usuariosInicial }: { usuariosInicial: Usuario[] 
             <div>
               <h2 className="text-sm font-semibold text-white">Incorporar a una persona</h2>
               <p className="mt-1 max-w-xl text-xs leading-5 text-white/45">
-                Envía una invitación segura y define el nivel de acceso desde el inicio.
+                Crea la cuenta con una contraseña temporal o envía una invitación por correo, y define su acceso desde el inicio.
               </p>
             </div>
           </div>
@@ -392,12 +495,32 @@ export function UsuariosPanel({ usuariosInicial }: { usuariosInicial: Usuario[] 
             )}
           >
             {invitando ? <X className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
-            {invitando ? "Cerrar" : "Invitar usuario"}
+            {invitando ? "Cerrar" : "Nuevo usuario"}
           </button>
         </div>
 
         {invitando && (
           <div className="border-t border-white/[0.08] bg-black/10 p-5">
+            <div role="radiogroup" aria-label="Forma de alta" className="mb-4 inline-flex rounded-xl border border-white/[0.08] bg-white/[0.03] p-1">
+              {([
+                { id: "contrasena", label: "Con contraseña", icono: KeyRound },
+                { id: "invitacion", label: "Invitación por correo", icono: Send },
+              ] as const).map(({ id, label, icono: Icono }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={modoAlta === id}
+                  onClick={() => setModoAlta(id)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium transition-colors",
+                    modoAlta === id ? "bg-brand-500/20 text-white" : "text-white/50 hover:text-white/80"
+                  )}
+                >
+                  <Icono className="h-3.5 w-3.5" /> {label}
+                </button>
+              ))}
+            </div>
             <div className="grid gap-4 lg:grid-cols-[1fr_1fr_18rem]">
               <div>
                 <label htmlFor="correo-invitacion" className="mb-2 block text-[10px] font-semibold uppercase tracking-[0.14em] text-white/45">
@@ -412,7 +535,7 @@ export function UsuariosPanel({ usuariosInicial }: { usuariosInicial: Usuario[] 
                   value={correoNuevo}
                   onChange={(e) => setCorreoNuevo(e.target.value)}
                   placeholder="usuario@empresa.com"
-                  onKeyDown={(e) => e.key === "Enter" && handleInvitar()}
+                  onKeyDown={(e) => e.key === "Enter" && handleAlta()}
                   className="view-control h-11 w-full rounded-xl px-3.5 text-xs"
                 />
               </div>
@@ -434,18 +557,51 @@ export function UsuariosPanel({ usuariosInicial }: { usuariosInicial: Usuario[] 
                 <label htmlFor="rol-invitacion" className="mb-2 block text-[10px] font-semibold uppercase tracking-[0.14em] text-white/45">
                   Rol inicial
                 </label>
-                <select
-                  id="rol-invitacion"
-                  value={rolNuevo}
-                  onChange={(e) => setRolNuevo(e.target.value as Rol)}
-                  className="view-control h-11 w-full rounded-xl px-3.5 text-xs"
-                >
-                  {ROLES.map((r) => (
-                    <option key={r} value={r}>{ROL_META[r].nombre}</option>
-                  ))}
-                </select>
+                <Select value={rolNuevo} onValueChange={(valor) => setRolNuevo(valor as Rol)}>
+                  <SelectTrigger id="rol-invitacion" className="h-11">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ROLES.map((r) => (
+                      <SelectItem key={r} value={r}>{ROL_META[r].nombre}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
+
+            {modoAlta === "contrasena" && (
+              <div className="mt-4">
+                <label htmlFor="contrasena-alta" className="mb-2 block text-[10px] font-semibold uppercase tracking-[0.14em] text-white/45">
+                  Contraseña temporal
+                </label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    id="contrasena-alta"
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    minLength={8}
+                    maxLength={72}
+                    value={contrasenaNueva}
+                    onChange={(e) => setContrasenaNueva(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && handleAlta()}
+                    placeholder="Mínimo 8 caracteres"
+                    className="view-control h-11 w-full rounded-xl px-3.5 font-mono text-xs sm:max-w-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setContrasenaNueva(generarContrasena())}
+                    className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-3.5 text-xs font-medium text-white/75 transition-colors hover:bg-white/[0.1]"
+                  >
+                    <Wand2 className="h-3.5 w-3.5" /> Generar
+                  </button>
+                </div>
+                <p className="mt-2 text-[11px] leading-5 text-white/40">
+                  Compártela con la persona por un medio seguro. Al entrar por primera vez el sistema le pedirá elegir una contraseña propia.
+                </p>
+              </div>
+            )}
 
             <div className="mt-4 flex flex-col gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2.5">
@@ -458,20 +614,20 @@ export function UsuariosPanel({ usuariosInicial }: { usuariosInicial: Usuario[] 
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => { setInvitando(false); setCorreoNuevo(""); setNombreNuevo(""); }}
+                  onClick={() => { setInvitando(false); setCorreoNuevo(""); setNombreNuevo(""); setContrasenaNueva(""); }}
                   className="rounded-xl px-3.5 py-2.5 text-xs font-medium text-white/50 transition-colors hover:bg-white/[0.06] hover:text-white"
                 >
                   Cancelar
                 </button>
                 <button
                   type="button"
-                  onClick={handleInvitar}
-                  disabled={pending || !correoNuevo.trim()}
+                  onClick={handleAlta}
+                  disabled={pending || !correoNuevo.trim() || (modoAlta === "contrasena" && contrasenaNueva.length < 8)}
                   aria-busy={pending}
                   className="inline-flex min-w-28 items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-brand-400 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                  Enviar invitación
+                  {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : modoAlta === "contrasena" ? <UserPlus className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
+                  {modoAlta === "contrasena" ? "Crear usuario" : "Enviar invitación"}
                 </button>
               </div>
             </div>
@@ -504,30 +660,26 @@ export function UsuariosPanel({ usuariosInicial }: { usuariosInicial: Usuario[] 
                   className="view-control h-10 rounded-xl pl-9 pr-3 text-xs"
                 />
               </label>
-              <label>
-                <span className="sr-only">Filtrar por rol</span>
-                <select
-                  value={filtroRol}
-                  onChange={(e) => setFiltroRol(e.target.value as Rol | "todos")}
-                  className="view-control h-10 min-w-40 rounded-xl text-xs"
-                >
-                  <option value="todos">Todos los roles</option>
-                  {ROLES.map((r) => <option key={r} value={r}>{ROL_META[r].nombre}</option>)}
-                </select>
-              </label>
-              <label>
-                <span className="sr-only">Filtrar por estado</span>
-                <select
-                  value={filtroEstado}
-                  onChange={(e) => setFiltroEstado(e.target.value as typeof filtroEstado)}
-                  className="view-control h-10 min-w-36 rounded-xl text-xs"
-                >
-                  <option value="todos">Todos los estados</option>
-                  <option value="activos">Activos</option>
-                  <option value="pendientes">Por confirmar</option>
-                  <option value="inactivos">Inactivos</option>
-                </select>
-              </label>
+              <Select value={filtroRol} onValueChange={(valor) => setFiltroRol(valor as Rol | "todos")}>
+                <SelectTrigger aria-label="Filtrar por rol" className="w-auto min-w-40">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todos">Todos los roles</SelectItem>
+                  {ROLES.map((r) => <SelectItem key={r} value={r}>{ROL_META[r].nombre}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Select value={filtroEstado} onValueChange={(valor) => setFiltroEstado(valor as typeof filtroEstado)}>
+                <SelectTrigger aria-label="Filtrar por estado" className="w-auto min-w-36">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todos">Todos los estados</SelectItem>
+                  <SelectItem value="activos">Activos</SelectItem>
+                  <SelectItem value="pendientes">Por confirmar</SelectItem>
+                  <SelectItem value="inactivos">Inactivos</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
           <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3">
@@ -767,6 +919,7 @@ export function UsuariosPanel({ usuariosInicial }: { usuariosInicial: Usuario[] 
 
                             <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
                               <p className="text-[11px] font-medium text-white/55">Categorías de correo</p>
+                              <div className="flex flex-wrap items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => handleResetContrasena(u.id, u.confirmado)}
@@ -776,6 +929,19 @@ export function UsuariosPanel({ usuariosInicial }: { usuariosInicial: Usuario[] 
                                 <RefreshCw className="h-3 w-3" />
                                 {u.confirmado ? "Restablecer contraseña" : "Reenviar invitación"}
                               </button>
+                              {!u.esActual && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAsignarContrasena(u)}
+                                  disabled={pending}
+                                  title="Genera una contraseña temporal sin enviar correo. La persona deberá cambiarla al entrar."
+                                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] text-white/45 transition-colors hover:bg-white/[0.04] hover:text-white/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:opacity-40"
+                                >
+                                  <KeyRound className="h-3 w-3" />
+                                  Asignar contraseña temporal
+                                </button>
+                              )}
+                              </div>
                             </div>
 
                             <div role="group" aria-label="Categorías de correo" className="grid max-w-lg grid-cols-2 gap-x-6 gap-y-1">
@@ -880,15 +1046,20 @@ function RolDropdown({
   onChange: (r: Rol) => void;
 }) {
   return (
-    <label className="relative flex min-w-52 items-center">
-      <span className="sr-only">Rol del usuario</span>
-      <Icon className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-white/40" />
-      <select value={rol ?? ""} disabled={disabled} onChange={(e) => onChange(e.target.value as Rol)}
+    <Select value={rol ?? undefined} disabled={disabled} onValueChange={(valor) => onChange(valor as Rol)}>
+      <SelectTrigger
+        aria-label="Rol del usuario"
         title={rol ? ROL_LABEL[rol] : "Sin rol asignado"}
-        className="view-control h-9 pl-9 text-[11px] disabled:opacity-40">
-        {!rol && <option value="" disabled>Sin rol asignado</option>}
-        {ROLES.map((r) => <option key={r} value={r}>{ROL_META[r].nombre}</option>)}
-      </select>
-    </label>
+        className="h-9 min-w-52 rounded-lg text-[11px]"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <Icon className="h-3.5 w-3.5 shrink-0 text-white/40" />
+          <SelectValue placeholder="Sin rol asignado" />
+        </span>
+      </SelectTrigger>
+      <SelectContent>
+        {ROLES.map((r) => <SelectItem key={r} value={r}>{ROL_META[r].nombre}</SelectItem>)}
+      </SelectContent>
+    </Select>
   );
 }
